@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>스도쿠</title>
+<meta name="claude:search" content="브라우저에서 바로 하는 스도쿠 퍼즐 게임. 난이도를 골라 9×9 판을 채우고, 메모·되돌리기·힌트·오답 표시를 쓸 수 있다. 종이 퍼즐책처럼 흰 바탕에 먹색 격자와 파란 손글씨 숫자로 꾸며졌다. Sudoku, number place, 숫자 퍼즐.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&family=IBM+Plex+Sans+KR:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 조용하고 집중되는 퍼즐책 한 장
+   IDEA: 신문 퍼즐 코너의 인쇄된 스도쿠 판
+   PICTURE: 판 자체 — 굵은 먹선 3×3 블록, 연필 메모, 파란 잉크 답
+   COLOUR and TYPE: 종이 흰색, 먹색, 잉크 파랑, 붉은 오답; IBM Plex Sans KR + Gowun Dodum(입력 숫자)
+   LAYOUT: 상단 작은 제목·상태줄, 판, 아래 숫자 패드 — 넓은 화면은 판 옆에 패드 */
+:root{color-scheme:light dark;
+--bg:light-dark(#fbfaf7,#15171b);--paper:light-dark(#ffffff,#1e2127);--ink:light-dark(#1b1d21,#e8e6e1);
+--mute:light-dark(#6b6f78,#9aa0aa);--line:light-dark(#c9ccd2,#3a3f48);--bold:light-dark(#1b1d21,#d8d6d0);
+--blue:light-dark(#1f5fd1,#7fa8ff);--red:light-dark(#c62828,#ff7b7b);--hl:light-dark(#eaf0fb,#262d3a);
+--hl2:light-dark(#d3e0f8,#33405a);--sel:light-dark(#b9cff5,#3f5584);--err:light-dark(#fde8e8,#45262a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "IBM Plex Sans KR",system-ui,sans-serif;overflow-x:clip}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.wrap{max-width:1000px;margin:0 auto;padding:clamp(16px,3vw,40px) max(4vw,14px) 40px}
+header{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:12px 20px;margin-bottom:16px}
+h1{margin:0;font-size:clamp(32px,5vw,44px);line-height:1.05;font-weight:700;letter-spacing:-.01em}
+.diff{display:flex;gap:4px;background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:4px}
+.diff button{border:0;background:none;padding:8px 14px;min-height:40px;border-radius:9px;font-size:15px;color:var(--mute)}
+.diff button[aria-pressed=true]{background:var(--ink);color:var(--bg);font-weight:600}
+.stat{display:flex;gap:18px;color:var(--mute);font-size:15px;margin-bottom:10px;flex-wrap:wrap}
+.stat b{color:var(--ink);font-variant-numeric:tabular-nums;font-weight:600}
+.game{display:grid;grid-template-columns:minmax(0,560px) minmax(0,1fr);gap:clamp(16px,3vw,36px);align-items:start}
+@media(max-width:760px){.game{grid-template-columns:minmax(0,1fr)}}
+</style>
+<div class="wrap">
+<header>
+  <h1>스도쿠</h1>
+  <div class="diff" role="group" aria-label="난이도">
+    <button data-d="easy">쉬움</button><button data-d="medium">보통</button><button data-d="hard">어려움</button><button data-d="expert">전문가</button>
+  </div>
+</header>
+<div class="stat"><span>시간 <b id="time">00:00</b></span><span>실수 <b id="miss">0</b>/3</span><span>남은 칸 <b id="left">–</b></span></div>
+<div class="game">
+<style>
+.boardbox{position:relative}
+#board{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));aspect-ratio:1;background:var(--paper);border:3px solid var(--bold);border-radius:6px;overflow:hidden;box-shadow:0 1px 0 var(--line),0 12px 30px -18px rgba(0,0,0,.35);user-select:none;touch-action:manipulation}
+.c{position:relative;display:grid;place-items:center;border-right:1px solid var(--line);border-bottom:1px solid var(--line);font-size:clamp(20px,5.4vw,32px);font-weight:600;cursor:pointer;transition:background .12s}
+.c:nth-child(9n){border-right:0}.c:nth-child(n+73){border-bottom:0}
+.c:nth-child(9n+3),.c:nth-child(9n+6){border-right:2px solid var(--bold)}
+.c:nth-child(n+19):nth-child(-n+27),.c:nth-child(n+46):nth-child(-n+54){border-bottom:2px solid var(--bold)}
+.c.u{color:var(--blue);font-family:"Gowun Dodum","IBM Plex Sans KR",sans-serif;font-weight:400}
+.c.h{background:var(--hl)}.c.same{background:var(--hl2)}.c.s{background:var(--sel)}
+.c.bad{color:var(--red);background:var(--err)}.c.s.bad{background:var(--sel)}
+.c.pop{animation:pop .35s ease}
+@keyframes pop{40%{transform:scale(1.18)}}
+.n{position:absolute;inset:2px;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr);font-size:clamp(9px,1.9vw,13px);font-weight:400;color:var(--mute);line-height:1}
+.n span{display:grid;place-items:center}
+.n span.m{color:var(--blue);font-weight:700}
+.over{position:absolute;inset:0;display:none;place-items:center;background:color-mix(in srgb,var(--bg) 88%,transparent);border-radius:6px;text-align:center;padding:20px}
+.over.on{display:grid}
+.over h2{margin:0 0 6px;font-size:32px;line-height:1.1}
+.over p{margin:0 0 18px;color:var(--mute)}
+.btn{border:0;background:var(--ink);color:var(--bg);padding:12px 22px;min-height:44px;border-radius:12px;font-weight:600}
+</style>
+<div class="boardbox">
+  <div id="board" role="grid" aria-label="스도쿠 판"></div>
+  <div class="over" id="over"><div><h2 id="oT"></h2><p id="oP"></p><button class="btn" id="oB">새 게임</button></div></div>
+</div>
+<style>
+.side{display:grid;gap:14px}
+.tools{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.tools button{display:grid;justify-items:center;gap:2px;border:1px solid var(--line);background:var(--paper);border-radius:12px;padding:10px 4px;min-height:64px;font-size:13px;color:var(--mute)}
+.tools button svg{width:22px;height:22px;stroke:var(--ink);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.tools button[aria-pressed=true]{border-color:var(--blue);color:var(--blue);background:var(--hl)}
+.tools button[aria-pressed=true] svg{stroke:var(--blue)}
+.tools small{font-size:12px}
+.pad{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+@media(max-width:760px){.pad{grid-template-columns:repeat(9,minmax(0,1fr));gap:5px}.pad button{min-height:56px;font-size:24px}}
+.pad button{position:relative;border:1px solid var(--line);background:var(--paper);border-radius:12px;min-height:64px;font-size:28px;font-weight:600;color:var(--blue);font-family:"Gowun Dodum",sans-serif}
+.pad button i{position:absolute;right:6px;bottom:3px;font-style:normal;font-size:11px;color:var(--mute);font-family:"IBM Plex Sans KR",sans-serif;font-weight:400}
+.pad button:disabled{opacity:.25;cursor:default}
+.pad button:not(:disabled):active{background:var(--hl)}
+.new{border:1px solid var(--ink);background:none;border-radius:12px;min-height:48px;font-weight:600}
+.keys{font-size:13px;color:var(--mute);margin:0}
+</style>
+<div class="side">
+  <div class="tools">
+    <button id="undo" title="되돌리기 (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>되돌리기</button>
+    <button id="erase" title="지우기 (Delete)"><svg viewBox="0 0 24 24"><path d="M20 20H8l-5-5 10-10 8 8-6 7"/><path d="m7 9 8 8"/></svg>지우기</button>
+    <button id="note" aria-pressed="false" title="메모 (N)"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13 7 4 4"/></svg>메모 <small id="noteS">꺼짐</small></button>
+    <button id="hint" title="힌트 (H)"><svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-4 10.5c.7.7 1 1.5 1 2.5h6c0-1 .3-1.8 1-2.5A6 6 0 0 0 12 3z"/></svg>힌트 <small id="hintS">3</small></button>
+  </div>
+  <div class="pad" id="pad"></div>
+  <button class="new" id="newg">새 게임</button>
+  <p class="keys">키보드: 방향키로 이동 · 1–9 입력 · Delete 지우기 · N 메모 · H 힌트 · Ctrl+Z 되돌리기</p>
+</div>
+</div>
+</div>
+<script>
+{
+const $=id=>document.getElementById(id);
+const HOLES={easy:38,medium:46,hard:52,expert:57};
+const LABEL={easy:'쉬움',medium:'보통',hard:'어려움',expert:'전문가'};
+const KEY='sudoku-save-v1';
+let S=null,sel=-1,noteMode=false,tick=null;
+
+const rc=i=>[Math.floor(i/9),i%9];
+const peers=i=>{const[r,c]=rc(i),br=r-r%3,bc=c-c%3,p=new Set();for(let k=0;k<9;k++){p.add(r*9+k);p.add(k*9+c);p.add((br+Math.floor(k/3))*9+bc+k%3)}p.delete(i);return[...p]};
+const PEERS=Array.from({length:81},(_,i)=>peers(i));
+const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
+const ok=(g,i,v)=>PEERS[i].every(p=>g[p]!==v);
+
+function fill(g){const i=g.indexOf(0);if(i<0)return true;for(const v of shuffle([1,2,3,4,5,6,7,8,9])){if(ok(g,i,v)){g[i]=v;if(fill(g))return true}}g[i]=0;return false}
+function count(g,lim){let best=-1,bc=10;for(let i=0;i<81;i++)if(!g[i]){let n=0;for(let v=1;v<10;v++)if(ok(g,i,v))n++;if(n<bc){bc=n;best=i;if(!n)return 0}}
+  if(best<0)return 1;let t=0;for(let v=1;v<10&&t<lim;v++)if(ok(g,best,v)){g[best]=v;t+=count(g,lim-t);g[best]=0}return t}
+function generate(d){const sol=Array(81).fill(0);fill(sol);const puz=sol.slice();let holes=0;
+  for(const i of shuffle([...Array(81).keys()])){if(holes>=HOLES[d])break;const b=puz[i];puz[i]=0;if(count(puz.slice(),2)!==1)puz[i]=b;else holes++}
+  return{sol,puz}}
+
+function newGame(d){d=d||S?.d||'easy';const{sol,puz}=generate(d);
+  S={d,sol,given:puz.map(v=>v>0),val:puz.slice(),notes:Array.from({length:81},()=>[]),miss:0,hints:3,t:0,hist:[],done:false};
+  sel=-1;$('over').classList.remove('on');save();render();start()}
+
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+function load(){try{const x=JSON.parse(localStorage.getItem(KEY));if(x&&x.sol&&!x.done)return x}catch(e){}return null}
+
+function start(){clearInterval(tick);tick=setInterval(()=>{if(S.done||document.hidden)return;S.t++;$('time').textContent=fmt(S.t);if(S.t%5===0)save()},1000)}
+const fmt=t=>String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0');
+
+const B=$('board');
+B.innerHTML=Array.from({length:81},(_,i)=>`<div class="c" role="gridcell" data-i="${i}"></div>`).join('');
+const cells=[...B.children];
+$('pad').innerHTML=[1,2,3,4,5,6,7,8,9].map(n=>`<button data-n="${n}" aria-label="${n} 입력">${n}<i></i></button>`).join('');
+const pads=[...$('pad').children];
+
+function render(){
+  const sv=sel>=0?S.val[sel]:0, rel=sel>=0?new Set(PEERS[sel]):new Set();
+  cells.forEach((el,i)=>{const v=S.val[i];
+    el.className='c'+(S.given[i]?'':' u')+(i===sel?' s':rel.has(i)?' h':'')+(sv&&v===sv&&i!==sel?' same':'')+(v&&!S.given[i]&&v!==S.sol[i]?' bad':'');
+    if(v)el.textContent=v;
+    else if(S.notes[i].length)el.innerHTML='<div class="n">'+[1,2,3,4,5,6,7,8,9].map(n=>`<span${n===sv?' class="m"':''}>${S.notes[i].includes(n)?n:''}</span>`).join('')+'</div>';
+    else el.textContent='';
+    el.setAttribute('aria-label',`${Math.floor(i/9)+1}행 ${i%9+1}열 ${v||'빈 칸'}`)});
+  const cnt=Array(10).fill(0);S.val.forEach((v,i)=>{if(v&&v===S.sol[i])cnt[v]++});
+  pads.forEach(b=>{const n=+b.dataset.n;b.disabled=cnt[n]>=9;b.querySelector('i').textContent=9-cnt[n]});
+  $('miss').textContent=S.miss;$('time').textContent=fmt(S.t);$('hintS').textContent=S.hints;$('hint').disabled=!S.hints;
+  $('left').textContent=S.val.filter((v,i)=>v!==S.sol[i]).length;
+  document.querySelectorAll('.diff button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.d===S.d));
+  $('note').setAttribute('aria-pressed',noteMode);$('noteS').textContent=noteMode?'켜짐':'꺼짐';
+}
+
+function push(i){S.hist.push({i,v:S.val[i],n:S.notes[i].slice()});if(S.hist.length>200)S.hist.shift()}
+
+function input(n){
+  if(S.done||sel<0||S.given[sel])return;const i=sel;
+  if(noteMode){if(S.val[i])return;push(i);const a=S.notes[i];const k=a.indexOf(n);k<0?a.push(n):a.splice(k,1);a.sort();save();render();return}
+  if(S.val[i]===n)return;
+  push(i);S.val[i]=n;S.notes[i]=[];
+  if(n!==S.sol[i]){S.miss++;if(S.miss>=3){end(false)}}
+  else{PEERS[i].forEach(p=>{const k=S.notes[p].indexOf(n);if(k>=0)S.notes[p].splice(k,1)});cells[i].classList.remove('pop');void cells[i].offsetWidth;cells[i].classList.add('pop')}
+  save();render();
+  if(n===S.sol[i])setTimeout(()=>cells[i].classList.remove('pop'),400);
+  if(S.val.every((v,k)=>v===S.sol[k]))end(true);
+}
+function erase(){if(S.done||sel<0||S.given[sel])return;if(!S.val[sel]&&!S.notes[sel].length)return;push(sel);S.val[sel]=0;S.notes[sel]=[];save();render()}
+function undo(){if(S.done)return;const h=S.hist.pop();if(!h)return;S.val[h.i]=h.v;S.notes[h.i]=h.n;sel=h.i;save();render()}
+function hint(){if(S.done||!S.hints)return;let i=sel;
+  if(i<0||S.given[i]||S.val[i]===S.sol[i]){const e=[...Array(81).keys()].filter(k=>S.val[k]!==S.sol[k]);if(!e.length)return;i=e[Math.floor(Math.random()*e.length)]}
+  S.hints--;sel=i;const m=noteMode;noteMode=false;input(S.sol[i]);noteMode=m;render()}
+function end(win){S.done=true;clearInterval(tick);save();
+  $('oT').textContent=win?'완성했어요!':'게임 오버';
+  $('oP').textContent=win?`${LABEL[S.d]} · ${fmt(S.t)} · 실수 ${S.miss}번`:'실수 3번으로 게임이 끝났어요.';
+  $('over').classList.add('on');if(win)try{localStorage.removeItem(KEY)}catch(e){}}
+
+B.addEventListener('click',e=>{const c=e.target.closest('.c');if(!c)return;sel=+c.dataset.i;render()});
+$('pad').addEventListener('click',e=>{const b=e.target.closest('button');if(b)input(+b.dataset.n)});
+$('undo').onclick=undo;$('erase').onclick=erase;$('hint').onclick=hint;
+$('note').onclick=()=>{noteMode=!noteMode;render()};
+$('newg').onclick=()=>newGame();$('oB').onclick=()=>newGame();
+document.querySelectorAll('.diff button').forEach(b=>b.onclick=()=>newGame(b.dataset.d));
+document.addEventListener('keydown',e=>{
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();undo();return}
+  const mv={ArrowUp:-9,ArrowDown:9,ArrowLeft:-1,ArrowRight:1}[e.key];
+  if(mv){e.preventDefault();if(sel<0)sel=40;else{const[r,c]=rc(sel);if(mv===-1&&c>0||mv===1&&c<8||mv===-9&&r>0||mv===9&&r<8)sel+=mv}render();return}
+  if(/^[1-9]$/.test(e.key))input(+e.key);
+  else if(e.key==='Backspace'||e.key==='Delete'||e.key==='0')erase();
+  else if(e.key.toLowerCase()==='n'){noteMode=!noteMode;render()}
+  else if(e.key.toLowerCase()==='h')hint();
+});
+
+S=load();if(S){render();start()}else newGame('easy');
+}
+</script>
+</body>
+</html>
